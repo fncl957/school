@@ -203,6 +203,34 @@
     .mini-in{width:126px}
     .seat{width:82px}
   }
+  /* 只读模式（未登录） */
+  body.ro .wrap .btn.primary,
+  body.ro .wrap .btn.link,
+  body.ro #btnStuBatch,
+  body.ro #btnAttAll, body.ro #btnHwAll,
+  body.ro #btnSeatGrid, body.ro #btnSeatNo, body.ro #btnSeatShuffle,
+  body.ro #btnClsAdd, body.ro #clsList .btn,
+  body.ro #btnImport, body.ro #btnPwd{display:none !important}
+  body.ro .seat-canvas{pointer-events:none}
+  body.ro .schip{pointer-events:none}
+  body.ro .unseated .chip{display:none}
+  body.ro .edit-only{display:none !important}
+  body.ro .f input, body.ro .f select, body.ro .f textarea{background:#f7f9fc; color:#8b95a7}
+  body.ro .tbl input.score{background:#f7f9fc; color:#8b95a7}
+
+  /* 登录弹窗 */
+  .modal{position:fixed; inset:0; background:rgba(16,24,40,.38); display:none; align-items:center; justify-content:center; z-index:90; padding:20px}
+  .modal.on{display:flex}
+  .modal-card{width:min(370px,94vw); background:#fff; border-radius:16px; box-shadow:0 22px 56px rgba(16,24,40,.26); overflow:hidden}
+  .modal-hd{padding:17px 18px 2px}
+  .modal-hd h3{margin:0; font-size:15px}
+  .modal-hd p{margin:5px 0 0; font-size:12px; color:var(--ink3); line-height:1.6}
+  .modal-bd{padding:12px 18px 2px; display:flex; flex-direction:column; gap:9px}
+  .modal-bd input{width:100%; padding:9px 11px; border:1px solid var(--line); border-radius:9px; font-size:13.5px; outline:none}
+  .modal-bd input:focus{border-color:#9dbcf7; box-shadow:0 0 0 3px rgba(37,99,235,.09)}
+  .modal-ft{padding:14px 18px 16px; display:flex; gap:9px; justify-content:flex-end; align-items:center}
+  .modal-ft .msg{flex:1; font-size:12px; color:var(--red)}
+
   @media print{
     .top,.tabs,.seat-bar,.unseated,.card-hd,.card-ft,.toast{display:none !important}
     body{background:#fff}
@@ -227,6 +255,9 @@
       <select id="clsSel"></select>
     </div>
     <span class="sync"><i class="dot" id="dot"></i><span id="syncText">读取中…</span></span>
+    <span class="pill idle" id="roBadge">只读</span>
+    <button class="btn" id="btnPwd"><span>改密码</span></button>
+    <button class="btn" id="btnAuth"><span>登录</span></button>
     <button class="btn" id="btnReload"><span>刷新</span></button>
     <button class="btn" id="btnSet"><span>设置</span></button>
   </div>
@@ -245,7 +276,7 @@
 
   <!-- ================= 名册 ================= -->
   <section class="view on" id="view-roster">
-    <div class="card">
+    <div class="card edit-only">
       <div class="card-hd">
         <h2 id="stuTitle">添加学生</h2>
         <span class="hint" id="stuHint">学号可留空，会自动编号</span>
@@ -315,7 +346,7 @@
 
   <!-- ================= 积分 ================= -->
   <section class="view" id="view-point">
-    <div class="card">
+    <div class="card edit-only">
       <div class="card-hd"><h2>记一笔积分</h2><span class="hint">加/减分都会留记录，可回溯</span></div>
       <div class="grid">
         <label class="f"><span>学生</span><select id="ptStu"></select></label>
@@ -510,6 +541,43 @@
   <div class="drawer-ft"><button class="btn" id="btnSetDone">完成</button></div>
 </aside>
 
+<div class="modal" id="loginModal">
+  <div class="modal-card">
+    <div class="modal-hd">
+      <h3>管理员登录</h3>
+      <p id="loginTip">登录后才能修改数据，未登录只能查看。</p>
+    </div>
+    <div class="modal-bd">
+      <input id="lgUser" placeholder="用户名" autocomplete="username">
+      <input id="lgPass" type="password" placeholder="密码" autocomplete="current-password">
+    </div>
+    <div class="modal-ft">
+      <span class="msg" id="lgMsg"></span>
+      <button class="btn" id="btnLgCancel">取消</button>
+      <button class="btn primary" id="btnLgOk">登录</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="pwdModal">
+  <div class="modal-card">
+    <div class="modal-hd">
+      <h3>修改密码</h3>
+      <p>新密码以 SHA-256 摘要写入 pwd.json，仓库里不存明文。</p>
+    </div>
+    <div class="modal-bd">
+      <input id="pwOld" type="password" placeholder="当前密码" autocomplete="current-password">
+      <input id="pwNew" type="password" placeholder="新密码（至少 6 位）">
+      <input id="pwNew2" type="password" placeholder="再输入一次新密码">
+    </div>
+    <div class="modal-ft">
+      <span class="msg" id="pwMsg"></span>
+      <button class="btn" id="btnPwCancel">取消</button>
+      <button class="btn primary" id="btnPwOk">保存</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -548,8 +616,12 @@
     attDraft: null,   // {date, map:{sid:type}}
     hwDraft: null,    // {date, subject, missing:{sid:true}}
     examId: '',
-    trendSid: ''
+    trendSid: '',
+    admin: '',      // 已登录的用户名，空表示只读
+    admins: [],     // pwd.json 里的管理员列表
+    pwdSha: null
   };
+  var pendingMutate = null; // 因未登录被拦下的写操作，登录后自动重放
 
   function $(id) { return document.getElementById(id); }
 
@@ -599,6 +671,177 @@
     $('dot').className = 'dot ' + (kind || '');
     $('syncText').textContent = text;
     if (kind === 'ok') state.lastSync = nowText();
+  }
+
+  // ================= 登录 / 权限 =================
+  var SS_ADMIN = 'sc.admin';
+
+  function sha256Hex(text) {
+    if (!subtle) return Promise.resolve('');
+    return subtle.digest('SHA-256', new TextEncoder().encode(String(text))).then(function (buf) {
+      var b = new Uint8Array(buf), s = '';
+      for (var i = 0; i < b.length; i++) s += ('0' + b[i].toString(16)).slice(-2);
+      return s;
+    });
+  }
+
+  function pwdUrl() {
+    return 'https://gitee.com/api/v5/repos/' + CFG.owner + '/' + CFG.repo + '/contents/pwd.json';
+  }
+
+  // 兼容几种常见写法：{users:[{name,hash}]} / [...] / {name,hash} / {user:secret}
+  function parseAdmins(raw) {
+    var out = [];
+    function add(name, secret) {
+      name = String(name == null ? '' : name).trim();
+      secret = String(secret == null ? '' : secret).trim();
+      if (!name || !secret) return;
+      if (!out.some(function (x) { return x.name.toLowerCase() === name.toLowerCase(); })) {
+        out.push({ name: name, secret: secret });
+      }
+    }
+    function one(o) {
+      if (!o || typeof o !== 'object') return;
+      add(o.name || o.user || o.username, o.hash || o.pass || o.pwd || o.password || o.secret);
+    }
+    if (Array.isArray(raw)) raw.forEach(one);
+    else if (raw && typeof raw === 'object') {
+      if (Array.isArray(raw.users)) raw.users.forEach(one);
+      else if (raw.users && typeof raw.users === 'object') {
+        Object.keys(raw.users).forEach(function (k) { add(k, raw.users[k]); });
+      } else if (raw.name || raw.user || raw.username) one(raw);
+      else Object.keys(raw).forEach(function (k) { if (typeof raw[k] === 'string') add(k, raw[k]); });
+    }
+    return out;
+  }
+
+  function loadPwd() {
+    return fetch(pwdUrl() + '?ref=' + encodeURIComponent(CFG.branch) + '&_=' + Date.now(),
+      { method: 'GET', headers: apiHeaders(false), cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (j) {
+        state.admins = []; state.pwdSha = null;
+        if (!j || Array.isArray(j) || !j.sha) return;
+        state.pwdSha = j.sha;
+        if (!j.content || j.size === 0) return;
+        var raw = null;
+        try { raw = JSON.parse(b64decode(j.content)); } catch (e) { raw = null; }
+        state.admins = parseAdmins(raw);
+      })
+      .catch(function () { state.admins = []; });
+  }
+
+  function verifyAdmin(name, pwd) {
+    var nm = String(name || '').trim().toLowerCase();
+    var u = state.admins.filter(function (x) { return x.name.toLowerCase() === nm; })[0];
+    if (!u) return Promise.resolve(false);
+    if (/^[0-9a-f]{64}$/i.test(u.secret)) {
+      return sha256Hex(pwd).then(function (h) { return !!h && h.toLowerCase() === u.secret.toLowerCase(); });
+    }
+    return Promise.resolve(u.secret === String(pwd));
+  }
+
+  function renderAuth() {
+    var on = !!state.admin;
+    document.body.classList.toggle('ro', !on);
+    $('btnAuth').querySelector('span').textContent = on ? '退出' : '登录';
+    $('btnPwd').style.display = on ? '' : 'none';
+    $('roBadge').style.display = on ? 'none' : 'inline-block';
+  }
+
+  function openLogin(tip) {
+    $('lgMsg').textContent = '';
+    $('loginTip').textContent = tip || '登录后才能修改数据，未登录只能查看。';
+    $('lgUser').value = state.admins.length === 1 ? state.admins[0].name : '';
+    $('lgPass').value = '';
+    $('loginModal').classList.add('on');
+    setTimeout(function () { (state.admins.length === 1 ? $('lgPass') : $('lgUser')).focus(); }, 60);
+  }
+  function closeLogin() { $('loginModal').classList.remove('on'); pendingMutate = null; }
+
+  function doLogin() {
+    var n = $('lgUser').value.trim(), p = $('lgPass').value;
+    if (!n || !p) { $('lgMsg').textContent = '请输入用户名和密码'; return; }
+    $('lgMsg').textContent = '';
+    // 页面刚打开就点登录时 pwd.json 可能还没拉回来，这里补一次
+    var gate = state.admins.length ? Promise.resolve() : loadPwd();
+    gate.then(function () {
+      if (!state.admins.length) { $('lgMsg').textContent = 'pwd.json 里没有读到管理员账号'; return; }
+      return verifyAdmin(n, p).then(function (ok) {
+        if (!ok) { $('lgMsg').textContent = '用户名或密码不对'; return; }
+        state.admin = n;
+        try { sessionStorage.setItem(SS_ADMIN, n); } catch (e) { }
+        $('loginModal').classList.remove('on');
+        renderAuth();
+        toast('已登录 · ' + n);
+        if (pendingMutate) { var pm = pendingMutate; pendingMutate = null; mutate(pm.fn, pm.message); }
+      });
+    }).catch(function () { $('lgMsg').textContent = '校验失败，请重试'; });
+  }
+
+  function doLogout() {
+    state.admin = '';
+    try { sessionStorage.removeItem(SS_ADMIN); } catch (e) { }
+    renderAuth();
+    toast('已退出 · 只读');
+  }
+
+  function openPwd() {
+    if (!state.admin) { openLogin(); return; }
+    $('pwOld').value = ''; $('pwNew').value = ''; $('pwNew2').value = '';
+    $('pwMsg').textContent = '';
+    $('pwdModal').classList.add('on');
+    setTimeout(function () { $('pwOld').focus(); }, 60);
+  }
+  function closePwd() { $('pwdModal').classList.remove('on'); }
+
+  function putPwd(contentObj, sha, message) {
+    var body = {
+      content: b64encode(JSON.stringify(contentObj, null, 2) + '\n'),
+      message: message, branch: CFG.branch
+    };
+    var method = 'POST';
+    if (sha) { body.sha = sha; method = 'PUT'; }
+    return fetch(pwdUrl(), { method: method, headers: apiHeaders(true), body: JSON.stringify(body) })
+      .then(function (res) {
+        return res.text().then(function (t) {
+          if (res.ok) { try { return JSON.parse(t) || {}; } catch (e) { return {}; } }
+          var msg = 'HTTP ' + res.status;
+          try { var e = JSON.parse(t); if (e && e.message) msg = e.message; } catch (e2) { }
+          throw new ApiError(res.status, msg);
+        });
+      });
+  }
+
+  function doSavePwd() {
+    var o = $('pwOld').value, n1 = $('pwNew').value, n2 = $('pwNew2').value;
+    if (!n1 || n1.length < 6) { $('pwMsg').textContent = '新密码至少 6 位'; return; }
+    if (n1 !== n2) { $('pwMsg').textContent = '两次输入的新密码不一致'; return; }
+    $('pwMsg').textContent = '保存中…';
+    verifyAdmin(state.admin, o).then(function (ok) {
+      if (!ok) { $('pwMsg').textContent = '当前密码不对'; return null; }
+      return sha256Hex(n1).then(function (h) {
+        if (!h) { $('pwMsg').textContent = '当前浏览器不支持摘要计算'; return null; }
+        var users = state.admins.map(function (u) {
+          return { name: u.name, hash: u.name === state.admin ? h : u.secret, updated: nowText() };
+        });
+        if (!users.some(function (u) { return u.name === state.admin; })) {
+          users.push({ name: state.admin, hash: h, updated: nowText() });
+        }
+        return putPwd({ users: users }, state.pwdSha, '修改管理员密码')
+          .then(function (res) {
+            var nc = res && res.content;
+            if (nc && nc.sha) state.pwdSha = nc.sha;
+            return loadPwd();
+          })
+          .then(function () {
+            $('pwdModal').classList.remove('on');
+            toast('密码已更新');
+          });
+      });
+    }).catch(function (err) {
+      $('pwMsg').textContent = (err && err.message) || '保存失败';
+    });
   }
 
   // ================= base64 / 加密 =================
@@ -843,6 +1086,11 @@
 
   var saveTimer = null;
   function mutate(fn, message) {
+    if (!state.admin) {
+      pendingMutate = { fn: fn, message: message };
+      openLogin('这一步需要管理员权限，登录后会自动继续。');
+      return Promise.reject({ blocked: true, message: '请先登录' });
+    }
     var attempt = 0;
     setSync('busy', '保存中…');
     function step() {
@@ -871,7 +1119,8 @@
   function load() {
     state.token = CFG.token;
     setSync('busy', '读取中…');
-    return readDoc().then(function (r) {
+    return Promise.all([readDoc(), loadPwd()]).then(function (all) {
+      var r = all[0];
       state.sha = r.sha;
       state.doc = r.doc;
       if (!state.cid || !state.doc.classes.some(function (c) { return c.id === state.cid; })) {
@@ -1028,6 +1277,7 @@
 
   var seatTimer = null;
   function persistSeats(delay) {
+    if (!state.admin) return;
     var cid = cur().id;
     var snap = {};
     Object.keys(cur().seats).forEach(function (k) {
@@ -1816,6 +2066,20 @@
 
     // 顶栏
     $('btnReload').addEventListener('click', function () { load().then(function () { toast('已刷新'); }); });
+    // 登录 / 权限
+    $('btnAuth').addEventListener('click', function () {
+      if (state.admin) doLogout(); else openLogin();
+    });
+    $('btnPwd').addEventListener('click', openPwd);
+    $('btnLgOk').addEventListener('click', doLogin);
+    $('btnLgCancel').addEventListener('click', closeLogin);
+    $('lgPass').addEventListener('keydown', function (e) { if (e.key === 'Enter') doLogin(); });
+    $('lgUser').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('lgPass').focus(); });
+    $('loginModal').addEventListener('click', function (e) { if (e.target === $('loginModal')) closeLogin(); });
+    $('btnPwOk').addEventListener('click', doSavePwd);
+    $('btnPwCancel').addEventListener('click', closePwd);
+    $('pwdModal').addEventListener('click', function (e) { if (e.target === $('pwdModal')) closePwd(); });
+    $('roBadge').addEventListener('click', function () { openLogin(); });
     $('btnSet').addEventListener('click', function () { openDrawer(true); });
     $('btnSetClose').addEventListener('click', function () { openDrawer(false); });
     $('btnSetDone').addEventListener('click', function () { openDrawer(false); });
@@ -1914,12 +2178,22 @@
     $('attDate').value = today();
     $('hwDate').value = today();
     $('ptDate').value = today();
+    try { state.admin = sessionStorage.getItem(SS_ADMIN) || ''; } catch (e) { state.admin = ''; }
     bind();
+    renderAuth();
     resetStuForm();
     renderAll();
     switchTab(location.hash.replace('#', '') || 'roster', true);
-    load();
-    window.__cls = { state: state, load: load, mutate: mutate, readDoc: readDoc, packDoc: packDoc, renderAll: renderAll, cur: cur };
+    load().then(function () {
+      // 会话里记着登录，但 pwd.json 里已没有这个人，就退回只读
+      if (state.admin && state.admins.length && !state.admins.some(function (x) {
+        return x.name.toLowerCase() === state.admin.toLowerCase();
+      })) { state.admin = ''; renderAuth(); }
+    });
+    window.__cls = {
+      state: state, load: load, mutate: mutate, readDoc: readDoc, packDoc: packDoc,
+      renderAll: renderAll, cur: cur, verifyAdmin: verifyAdmin, renderAuth: renderAuth
+    };
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
